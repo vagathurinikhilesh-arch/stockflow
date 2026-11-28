@@ -331,16 +331,21 @@
   .role-card:hover{ border-color:var(--focus); }
   .role-card.selected{ border-color:var(--focus); background:var(--focus-tint); }
   .role-card.selected i{ color:var(--focus); }
+  .pw-wrap{ position:relative; }
+  .pw-wrap input{ padding-right:62px !important; }
+  .pw-toggle{
+    position:absolute; right:6px; top:50%; transform:translateY(-50%); background:none; border:none;
+    color:var(--focus); font-size:12px; font-weight:600; cursor:pointer; padding:6px 8px; font-family:inherit;
+  }
+  .login-switch{ margin-top:14px; font-size:13px; color:var(--ink-soft); text-align:center; }
+  .login-switch .link-btn{ font-size:13px; }
+  .login-demo{ margin-top:12px; padding-top:12px; border-top:1px dashed var(--grid-strong); font-size:11px; color:var(--ink-soft); text-align:center; line-height:1.6; }
   .login-field{ margin-top:18px; }
   .login-field label{ font-size:12px; color:var(--ink-soft); display:block; margin-bottom:5px; }
   .login-field input{
     width:100%; padding:10px 12px; border:1px solid var(--grid-strong); border-radius:4px;
     background:var(--paper); color:var(--ink); font-size:14px;
   }
-  .pw-wrap{ position:relative; }
-  .pw-wrap input{ padding-right:42px; }
-  .pw-toggle{ position:absolute; right:4px; top:50%; transform:translateY(-50%); background:none; border:none; color:var(--ink-soft); cursor:pointer; padding:8px 10px; font-size:14px; }
-  .pw-toggle:hover{ color:var(--focus); }
   .login-error{ color:var(--stop); font-size:12.5px; margin-top:10px; display:none; align-items:center; gap:6px; }
 
   /* ---------- buyer: buying / cart / orders ---------- */
@@ -442,24 +447,30 @@
       </button>
       <button type="button" class="role-card" data-role="buyer">
         <i class="fas fa-user"></i>
-        <span class="rtext"><b>Buyer</b><span>Browse products and stock levels only</span></span>
+        <span class="rtext"><b>Buyer</b><span>Browse products, buy stock and track deliveries</span></span>
       </button>
     </div>
     <div class="login-field">
-      <label for="loginName">Name</label>
-      <input type="text" id="loginName" placeholder="e.g. Jordan">
+      <label for="loginName">Username</label>
+      <input type="text" id="loginName" placeholder="e.g. jordan" autocomplete="username">
     </div>
     <div class="login-field">
       <label for="loginPass">Password</label>
       <div class="pw-wrap">
-        <input type="password" id="loginPass" placeholder="Enter your password" autocomplete="current-password">
-        <button type="button" class="pw-toggle" id="pwToggle" aria-label="Show password"><i class="fas fa-eye"></i></button>
+        <input type="password" id="loginPass" placeholder="Your password" autocomplete="current-password">
+        <button type="button" class="pw-toggle" id="pwToggle" aria-label="Show password">Show</button>
       </div>
     </div>
+    <div class="login-field" id="confirmField" style="display:none;">
+      <label for="loginPass2">Confirm password</label>
+      <input type="password" id="loginPass2" placeholder="Repeat your password" autocomplete="new-password">
+    </div>
     <button class="btn" id="loginBtn" style="width:100%; justify-content:center; margin-top:16px;">
-      <i class="fas fa-right-to-bracket"></i> Enter StockFlow
+      <i class="fas fa-right-to-bracket"></i> <span id="loginBtnLabel">Sign in</span>
     </button>
     <p class="login-error" id="loginError"><i class="fas fa-circle-exclamation"></i> <span></span></p>
+    <p class="login-switch"><span id="authSwitchText">New buyer?</span> <button type="button" class="link-btn" id="authSwitchBtn">Create an account</button></p>
+    <p class="login-demo mono">Demo logins — admin / admin123 · employer / employer123 · buyer / buyer123</p>
   </div>
 </div>
 
@@ -702,6 +713,13 @@
 
   let currentUser = null; // { name, role }
   let selectedRole = null;
+  // Demo accounts. Staff accounts are fixed; buyers can create their own on the sign-in screen.
+  const accounts = [
+    { username:'admin',    name:'Admin',    password:'admin123',    role:'admin' },
+    { username:'employer', name:'Employer', password:'employer123', role:'employer' },
+    { username:'buyer',    name:'Buyer',    password:'buyer123',    role:'buyer' }
+  ];
+  let signupMode = false;
   const ROLE_TABS = {
     admin:    ['dashboard','products','suppliers','warehouses','movement','deliveries','reports','settings'],
     employer: ['dashboard','products','suppliers','warehouses','movement','deliveries','reports'],
@@ -714,9 +732,6 @@
   function blankDraft(){ return { name:'', phone:'', address:'', city:'', pincode:'', notes:'', lat:null, lng:null }; }
   let deliveryDraft = blankDraft();
   function money(n){ return '₹' + Number(n).toLocaleString('en-IN'); }
-  // Demo credentials (front-end only; a real deployment must verify on a server)
-  const ROLE_PASSWORDS = { admin:'admin123', employer:'employer123', buyer:'buyer123' };
-  let failedLogins = 0, lockUntil = 0;
   const ROLE_LABELS = { admin:'Administrator', employer:'Employer', buyer:'Buyer' };
 
   let products = [
@@ -983,106 +998,96 @@
     document.getElementById('clearCartBtn').addEventListener('click', () => { cart = []; renderCart(); });
   }
 
-  /* =========================================================
-     DELIVERY: details form, order placement, live tracking
-  ========================================================= */
-  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+  /* ---- delivery details ---- */
   const STAGES = [
-    { label:'Order placed',     icon:'fa-receipt' },
+    { label:'Placed',           icon:'fa-receipt' },
     { label:'Packed',           icon:'fa-box' },
-    { label:'Out for delivery', icon:'fa-truck-fast' },
-    { label:'Delivered',        icon:'fa-circle-check' }
+    { label:'Shipped',          icon:'fa-truck' },
+    { label:'Out for delivery', icon:'fa-motorcycle' },
+    { label:'Delivered',        icon:'fa-check' }
   ];
-  const STAGE_BADGE = ['hold','hold','ship','active'];
-  // simulated timings (ms)
-  const CONFIRM_MS = 8000, PACK_MS = 8000, DRIVE_MS = 40000;
-  let deliveryFilter = 'all';
-
-  function fmtTime(ts){ return ts ? new Date(ts).toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' }) : ''; }
+  function esc(s){
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+  function sameUser(a, b){ return String(a).trim().toLowerCase() === String(b).trim().toLowerCase(); }
+  function nowTime(){ return new Date().toLocaleTimeString('en-IN', { hour:'2-digit', minute:'2-digit', second:'2-digit' }); }
   function mapUrl(d){
-    if (d.lat != null && d.lng != null) return `https://www.google.com/maps?q=${d.lat},${d.lng}`;
-    return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([d.address, d.city, d.pincode].filter(Boolean).join(', '));
+    const q = (d.lat != null && d.lng != null) ? `${d.lat},${d.lng}` : [d.address, d.city, d.pincode].filter(Boolean).join(', ');
+    return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q);
   }
-  function shortDest(d){ return d.city || 'Destination'; }
-  function myOrders(){
-    if (!currentUser) return [];
-    if (currentUser.role !== 'buyer') return orders;
-    return orders.filter(o => o.buyer.toLowerCase() === currentUser.name.toLowerCase());
-  }
-  function updateDelBadge(){
-    const n = orders.filter(o => o.stage < 3).length;
-    const b = document.getElementById('delBadge');
-    b.textContent = n;
-    b.classList.toggle('show', n > 0);
+  function addressHTML(d){
+    return `${esc(d.address)}<br>${esc(d.city)} – <span class="mono">${esc(d.pincode)}</span>` +
+      (d.notes ? `<br><span class="del-sub">Note: ${esc(d.notes)}</span>` : '') +
+      `<br><a class="map-link" href="${mapUrl(d)}" target="_blank" rel="noopener"><i class="fas fa-map-marker-alt"></i> Open in Maps</a>`;
   }
 
   function deliveryFormHTML(){
+    if (!deliveryDraft.name && currentUser) deliveryDraft.name = currentUser.name;
     const d = deliveryDraft;
-    if (!d.name && currentUser) d.name = currentUser.name;
+    const pinned = d.lat != null && d.lng != null;
     return `
-      <div class="form-title"><i class="fas fa-location-dot"></i> Delivery details</div>
-      <p class="del-sub">Tell us where to deliver — it can be any address you choose (home, office, a friend's place).</p>
+      <div class="form-title"><i class="fas fa-map-marker-alt"></i> Delivery details</div>
       <div class="delivery-form">
-        <div class="field">Receiver name *<input id="dfName" value="${esc(d.name)}" autocomplete="name"></div>
-        <div class="field">Phone number *<input id="dfPhone" type="tel" inputmode="numeric" maxlength="10" placeholder="10-digit mobile" value="${esc(d.phone)}" autocomplete="tel"></div>
-        <div class="field full">Delivery address *<textarea id="dfAddress" placeholder="House / flat no., street, landmark" autocomplete="street-address">${esc(d.address)}</textarea></div>
-        <div class="field">City / town *<input id="dfCity" value="${esc(d.city)}"></div>
-        <div class="field">PIN code *<input id="dfPin" inputmode="numeric" maxlength="6" placeholder="6 digits" value="${esc(d.pincode)}"></div>
-        <div class="field full">Delivery notes (optional)<input id="dfNotes" placeholder="e.g. call at the gate, leave with security" value="${esc(d.notes)}"></div>
+        <div class="field">Recipient name<input type="text" id="dd-name" value="${esc(d.name)}" placeholder="Who will receive it?"></div>
+        <div class="field">Phone number<input type="tel" id="dd-phone" value="${esc(d.phone)}" placeholder="10-digit mobile number"></div>
+        <div class="field full">Delivery address<textarea id="dd-address" placeholder="House / flat no., street, landmark">${esc(d.address)}</textarea></div>
+        <div class="field">City<input type="text" id="dd-city" value="${esc(d.city)}" placeholder="e.g. Vijayawada"></div>
+        <div class="field">Pincode<input type="text" id="dd-pincode" value="${esc(d.pincode)}" maxlength="6" placeholder="6-digit pincode"></div>
+        <div class="field full">Delivery instructions (optional)<input type="text" id="dd-notes" value="${esc(d.notes)}" placeholder="e.g. Call on arrival, leave with security"></div>
         <div class="full loc-row">
-          <button type="button" class="btn btn-outline btn-sm" id="dfLocate"><i class="fas fa-crosshairs"></i> Use my current location</button>
-          <span id="dfLocText">${d.lat != null ? `<i class="fas fa-circle-check go"></i> Location pinned (${d.lat.toFixed(4)}, ${d.lng.toFixed(4)})` : 'Optional — pins an exact spot for the courier'}</span>
+          <button type="button" class="btn btn-outline btn-sm" id="locBtn"><i class="fas fa-location-crosshairs"></i> ${pinned ? 'Remove pinned location' : 'Use my current location'}</button>
+          <span id="locStatus">${pinned ? `<i class="fas fa-check go"></i> Location pinned (${d.lat.toFixed(4)}, ${d.lng.toFixed(4)})` : 'Optional — helps the courier find you'}</span>
         </div>
       </div>
-      <p class="form-error" id="dfError"><i class="fas fa-circle-exclamation"></i> <span></span></p>`;
+      <p class="form-error" id="deliveryError"><i class="fas fa-circle-exclamation"></i> <span></span></p>`;
   }
 
   function wireDeliveryForm(){
-    const map = { dfName:'name', dfPhone:'phone', dfAddress:'address', dfCity:'city', dfPin:'pincode', dfNotes:'notes' };
+    const map = { 'dd-name':'name', 'dd-phone':'phone', 'dd-address':'address', 'dd-city':'city', 'dd-pincode':'pincode', 'dd-notes':'notes' };
     Object.keys(map).forEach(id => {
       const el = document.getElementById(id);
-      if (!el) return;
-      el.addEventListener('input', () => {
-        if (id === 'dfPhone' || id === 'dfPin') el.value = el.value.replace(/\D/g, '');
-        deliveryDraft[map[id]] = el.value;
-      });
+      if (el) el.addEventListener('input', () => { deliveryDraft[map[id]] = el.value; });
     });
-    const btn = document.getElementById('dfLocate');
-    if (btn) btn.addEventListener('click', () => {
-      const txt = document.getElementById('dfLocText');
-      if (!navigator.geolocation){ txt.textContent = 'Location is not supported in this browser.'; return; }
-      txt.textContent = 'Locating…';
+    const locBtn = document.getElementById('locBtn');
+    if (!locBtn) return;
+    locBtn.addEventListener('click', () => {
+      if (deliveryDraft.lat != null){
+        deliveryDraft.lat = null; deliveryDraft.lng = null;
+        renderCart();
+        return;
+      }
+      if (!navigator.geolocation){ toast('Location is not available in this browser', 'stop'); return; }
+      locBtn.disabled = true;
+      document.getElementById('locStatus').textContent = 'Finding your location…';
       navigator.geolocation.getCurrentPosition(pos => {
         deliveryDraft.lat = pos.coords.latitude; deliveryDraft.lng = pos.coords.longitude;
-        txt.innerHTML = `<i class="fas fa-circle-check go"></i> Location pinned (${deliveryDraft.lat.toFixed(4)}, ${deliveryDraft.lng.toFixed(4)})`;
-        toast('Current location pinned to your order', 'go');
+        renderCart();
+        toast('Location pinned to your order', 'go');
       }, () => {
-        txt.textContent = 'Could not get your location — please type the address instead.';
+        locBtn.disabled = false;
+        document.getElementById('locStatus').textContent = 'Could not get your location — type the address instead';
+        toast('Location permission was denied or unavailable', 'stop');
       }, { enableHighAccuracy:true, timeout:10000 });
     });
   }
 
-  function placeOrder(){
-    const d = deliveryDraft;
-    const err = document.getElementById('dfError');
-    let msg = '';
-    if (!d.name.trim()) msg = 'Enter the receiver\'s name.';
-    else if (!/^\d{10}$/.test(d.phone)) msg = 'Enter a valid 10-digit phone number.';
-    else if (d.address.trim().length < 6) msg = 'Enter the full delivery address.';
-    else if (!d.city.trim()) msg = 'Enter the city or town.';
-    else if (!/^\d{6}$/.test(d.pincode)) msg = 'Enter a valid 6-digit PIN code.';
-    if (msg){
-      err.querySelector('span').textContent = msg;
-      err.style.display = 'flex';
-      err.scrollIntoView({ behavior:'smooth', block:'center' });
-      return;
-    }
-    err.style.display = 'none';
-    checkout({ name:d.name.trim(), phone:d.phone, address:d.address.trim(), city:d.city.trim(), pincode:d.pincode, notes:d.notes.trim(), lat:d.lat, lng:d.lng });
+  function formError(msg){
+    const el = document.getElementById('deliveryError');
+    if (el){ el.querySelector('span').textContent = msg; el.style.display = 'flex'; }
+    toast(msg, 'stop');
   }
 
-  function checkout(delivery){
+  function placeOrder(){
     if (!cart.length) return;
+    const d = deliveryDraft;
+    const phone = d.phone.replace(/[\s-]/g, '');
+    if (!d.name.trim()) return formError('Enter the recipient name');
+    if (!/^(\+91)?\d{10}$/.test(phone)) return formError('Enter a valid 10-digit phone number');
+    if (d.address.trim().length < 5) return formError('Enter the delivery address');
+    if (!d.city.trim()) return formError('Enter the city');
+    if (!/^\d{6}$/.test(d.pincode.trim())) return formError('Enter a valid 6-digit pincode');
+
+    // re-validate against live stock
     for (const c of cart){
       const p = products.find(x => x.id === c.id);
       if (!p || p.stock < c.qty){
@@ -1099,189 +1104,169 @@
       return { name:p.name, sku:p.sku, qty:c.qty, price:p.price };
     });
     const total = items.reduce((s,i) => s + i.price * i.qty, 0);
-    const now = Date.now();
     const order = {
       no:'ORD-' + nextOrderNo++, date:today(), buyer: currentUser ? currentUser.name : 'Buyer',
-      items, total, delivery, warehouse:whName,
-      stage:0, stageStart:now, times:[now, null, null, null], progress:0
+      items, total, from: whName,
+      delivery:{ name:d.name.trim(), phone, address:d.address.trim(), city:d.city.trim(), pincode:d.pincode.trim(), notes:d.notes.trim(), lat:d.lat, lng:d.lng },
+      stage:0, stageSince:Date.now(), progress:0, history:[{ stage:0, time:nowTime() }]
     };
     orders.unshift(order);
     cart = [];
-    deliveryDraft = blankDraft();
-    updateCartBadge(); updateDelBadge();
+    updateCartBadge();
     renderTable();
     toast(`Order ${order.no} placed — ${money(total)}`, 'go');
     switchTab('orders');
   }
 
-  function trackInner(o){
-    const steps = STAGES.map((s, i) => {
-      const cls = (o.stage === 3 || i < o.stage) ? 'done' : (i === o.stage ? 'current' : '');
-      const icon = cls === 'done' ? 'fa-check' : s.icon;
-      return `<div class="step ${cls}"><div class="dot"><i class="fas ${icon}"></i></div>${s.label}<div class="step-time mono">${o.times[i] ? fmtTime(o.times[i]) : '—'}</div></div>`;
-    }).join('');
-    const prog = o.stage < 2 ? 0 : (o.stage === 2 ? o.progress : 1);
-    return `
-      <div class="steps">${steps}</div>
-      <div class="route"><div class="route-fill" style="width:${prog*100}%"></div><i class="fas fa-truck-fast courier" style="left:${prog*100}%"></i></div>
-      <div class="route-labels"><span>${esc(o.warehouse)}</span><span>${esc(shortDest(o.delivery))}</span></div>
-      <div class="eta"><i class="fas fa-clock"></i><span class="eta-text">${etaText(o)}</span></div>`;
-  }
+  /* ---- live tracking ---- */
+  function badgeCls(stage){ return stage >= 4 ? 'in' : (stage >= 2 ? 'ship' : 'hold'); }
   function etaText(o){
-    if (o.stage === 0) return 'Order received — waiting for the warehouse to confirm';
-    if (o.stage === 1) return 'Being packed — dispatch shortly';
-    if (o.stage === 2){
-      const left = Math.max(0, Math.ceil(DRIVE_MS * (1 - o.progress) / 1000));
-      return `On the way — ${Math.round(o.progress * 100)}% of the route · arriving in ~${left}s`;
-    }
-    return 'Delivered at ' + fmtTime(o.times[3]);
+    if (o.stage >= 4) return 'Delivered at ' + o.history[o.history.length - 1].time;
+    if (o.stage < 2) return 'Preparing your order — dispatch soon';
+    const mins = Math.max(1, Math.ceil((100 - o.progress) / 100 * 30));
+    return `Arriving in about ${mins} min`;
   }
-  function trackHTML(o){ return `<div class="track" data-track="${o.no}" data-stage="${o.stage}">${trackInner(o)}</div>`; }
-
-  function updateTrack(el, o){
-    if (String(o.stage) !== el.dataset.stage){ el.dataset.stage = o.stage; el.innerHTML = trackInner(o); return; }
-    const prog = o.stage < 2 ? 0 : (o.stage === 2 ? o.progress : 1);
-    const fill = el.querySelector('.route-fill'), c = el.querySelector('.courier'), t = el.querySelector('.eta-text');
-    if (fill) fill.style.width = (prog * 100) + '%';
-    if (c) c.style.left = (prog * 100) + '%';
-    if (t) t.textContent = etaText(o);
-  }
-
-  function statusBadge(o){ return `<span class="tag-badge ${STAGE_BADGE[o.stage]}" data-status="${o.no}">${STAGES[o.stage].label}</span>`; }
-
-  function deliveryBox(o){
-    const d = o.delivery;
-    return `<div class="deliver-box">
-      <div class="dl-title">Deliver to</div>
-      <b>${esc(d.name)}</b> · <span class="mono">${esc(d.phone)}</span><br>
-      ${esc(d.address)}, ${esc(d.city)} – ${esc(d.pincode)}
-      ${d.notes ? `<div class="del-sub">Note: ${esc(d.notes)}</div>` : ''}
-      <div style="margin-top:6px;"><a class="map-link" href="${mapUrl(d)}" target="_blank" rel="noopener"><i class="fas fa-map-location-dot"></i> View on map</a>${d.lat != null ? ` <span class="del-sub mono">· ${d.lat.toFixed(4)}, ${d.lng.toFixed(4)}</span>` : ''}</div>
+  function trackingHTML(o){
+    const steps = STAGES.map((s, i) => {
+      const cls = (i < o.stage || o.stage === 4) ? 'done' : (i === o.stage ? 'current' : '');
+      const h = o.history.find(x => x.stage === i);
+      return `<div class="step ${cls}"><div class="dot"><i class="fas ${s.icon}"></i></div><div>${s.label}</div><div class="mono step-time">${h ? h.time : '—'}</div></div>`;
+    }).join('');
+    const route = o.stage >= 2 ? `
+      <div class="route"><div class="route-fill" data-order="${o.no}" style="width:${o.progress}%"></div><i class="fas fa-truck courier" data-order="${o.no}" style="left:${o.progress}%"></i></div>
+      <div class="route-labels"><span><i class="fas fa-warehouse"></i> ${esc(o.from)}</span><span><i class="fas fa-map-marker-alt"></i> ${esc(o.delivery.city)}</span></div>` : '';
+    return `<div class="track">
+      <div class="steps">${steps}</div>
+      ${route}
+      <div class="eta" data-order="${o.no}"><i class="fas fa-clock"></i> <span>${etaText(o)}</span></div>
     </div>`;
   }
-
-  function renderOrders(){
-    const body = document.getElementById('ordersBody');
-    const list = myOrders();
-    if (!list.length){
-      body.innerHTML = '<div class="empty-state"><i class="fas fa-receipt"></i>No orders yet. Your purchases will appear here.</div>';
-      return;
-    }
-    body.innerHTML = list.map(o => `
-      <div class="panel" style="margin-bottom:14px;">
-        <div class="stat-line" style="padding-top:0;"><span><b class="mono">${o.no}</b> · ${esc(o.buyer)}</span><span>${statusBadge(o)} <span class="mono" style="margin-left:8px;">${o.date}</span></span></div>
-        ${trackHTML(o)}
-        ${deliveryBox(o)}
-        <div class="table-wrap"><table>
-          <thead><tr><th>Product</th><th class="mono">Qty</th><th class="mono">Price</th><th class="mono">Subtotal</th></tr></thead>
-          <tbody>${o.items.map(i => `<tr><td>${esc(i.name)}</td><td class="mono">${i.qty}</td><td class="mono">${money(i.price)}</td><td class="mono">${money(i.price * i.qty)}</td></tr>`).join('')}</tbody>
-        </table></div>
-        <div class="stat-line" style="border-bottom:none;"><b>Total</b><b class="mono">${money(o.total)}</b></div>
-      </div>`).join('');
+  function updateLive(o){
+    document.querySelectorAll(`.route-fill[data-order="${o.no}"]`).forEach(el => { el.style.width = o.progress + '%'; });
+    document.querySelectorAll(`.courier[data-order="${o.no}"]`).forEach(el => { el.style.left = o.progress + '%'; });
+    document.querySelectorAll(`.eta[data-order="${o.no}"] span`).forEach(el => { el.textContent = etaText(o); });
   }
 
-  function renderDeliveries(){
-    const body = document.getElementById('deliveryBody');
-    const list = orders.filter(o => deliveryFilter === 'all' || (deliveryFilter === 'done' ? o.stage === 3 : o.stage < 3));
+  function setStage(o, stage){
+    o.stage = stage; o.stageSince = Date.now();
+    if (stage === 3) o.progress = Math.max(o.progress, 60);
+    if (stage === 4) o.progress = 100;
+    o.history.push({ stage, time:nowTime() });
+    if (currentUser && currentUser.role === 'buyer' && sameUser(o.buyer, currentUser.name)){
+      toast(`${o.no}: ${STAGES[stage].label}`, stage === 4 ? 'go' : '');
+    }
+  }
+
+  function updateDelBadge(){
+    const n = orders.filter(o => o.stage < 4).length;
+    const b = document.getElementById('delBadge');
+    if (!b) return;
+    b.textContent = n;
+    b.classList.toggle('show', n > 0);
+  }
+
+  function refreshDeliveryViews(){
+    const active = document.querySelector('.view.active');
+    if (active && active.id === 'view-orders') renderOrders();
+    if (active && active.id === 'view-deliveries') renderDeliveries();
+    if (openOrderNo && drawer.classList.contains('open')) window.openOrderDrawer(openOrderNo);
     updateDelBadge();
-    if (!list.length){
-      body.innerHTML = `<tr><td colspan="7"><div class="empty-state"><i class="fas fa-route"></i>${orders.length ? 'No deliveries match this filter.' : 'No orders yet. Buyer orders will appear here with their delivery details.'}</div></td></tr>`;
-      return;
-    }
-    body.innerHTML = list.map(o => {
-      const units = o.items.reduce((s,i) => s + i.qty, 0);
-      return `<tr class="clickable-row" tabindex="0" data-open="${o.no}">
-        <td class="mono"><b>${o.no}</b><div class="del-sub">${o.date}</div></td>
-        <td>${esc(o.buyer)}<div class="del-sub mono">${esc(o.delivery.phone)}</div></td>
-        <td>${esc(o.delivery.address)}<div class="del-sub">${esc(o.delivery.city)} – ${esc(o.delivery.pincode)}</div></td>
-        <td>${units} unit${units === 1 ? '' : 's'}</td>
-        <td class="mono">${money(o.total)}</td>
-        <td>${statusBadge(o)}<div class="del-sub mono" data-prog="${o.no}">${o.stage === 2 ? Math.round(o.progress * 100) + '% of route' : ''}</div></td>
-        <td><div class="row-actions">${o.stage < 3 ? `<button class="btn btn-sm btn-outline" data-adv="${o.no}"><i class="fas fa-forward-step"></i> Advance</button>` : ''}</div></td>
-      </tr>`;
-    }).join('');
-    body.querySelectorAll('[data-open]').forEach(tr => {
-      tr.addEventListener('click', () => openDeliveryDrawer(tr.dataset.open));
-      tr.addEventListener('keydown', e => { if (e.key === 'Enter') openDeliveryDrawer(tr.dataset.open); });
-    });
-    body.querySelectorAll('[data-adv]').forEach(b => {
-      b.addEventListener('click', e => { e.stopPropagation(); advanceOrder(b.dataset.adv); });
-    });
   }
 
-  function drawerDeliveryHTML(o){
-    return `
-      <h3>${o.no}</h3>
-      <div class="sku mono">${o.date} · ${money(o.total)}</div>
-      <div class="status-line">${statusBadge(o)}</div>
-      <div class="drawer-row"><span>Ordered by</span><span>${esc(o.buyer)}</span></div>
-      ${trackHTML(o)}
-      ${deliveryBox(o)}
-      <div style="font-size:12px;color:var(--ink-soft);margin:10px 0 4px;">Items</div>
-      ${o.items.map(i => `<div class="drawer-row"><span>${esc(i.name)} × ${i.qty}</span><span class="mono">${money(i.price * i.qty)}</span></div>`).join('')}
-      ${o.stage < 3 ? `<button class="btn" style="width:100%;justify-content:center;margin-top:18px;" id="drawerAdvance"><i class="fas fa-forward-step"></i> Advance to ${STAGES[o.stage + 1].label}</button>` : ''}`;
+  // Simulated courier: placed -> packed -> shipped -> out for delivery -> delivered
+  function tickDeliveries(){
+    let changed = false;
+    orders.forEach(o => {
+      if (o.stage >= 4) return;
+      if (o.stage <= 1){
+        if (Date.now() - o.stageSince > 8000){ setStage(o, o.stage + 1); changed = true; }
+      } else if (o.stage === 2){
+        o.progress = Math.min(100, o.progress + 3);
+        if (o.progress >= 60){ setStage(o, 3); changed = true; }
+      } else {
+        o.progress = Math.min(100, o.progress + 2.7);
+        if (o.progress >= 100){ setStage(o, 4); changed = true; }
+      }
+    });
+    if (changed) refreshDeliveryViews();
+    else { orders.forEach(updateLive); updateDelBadge(); }
   }
-  function openDeliveryDrawer(no){
+
+  window.advanceOrder = function(no){
+    const o = orders.find(x => x.no === no);
+    if (!o || o.stage >= 4) return;
+    setStage(o, o.stage + 1);
+    toast(`${o.no} moved to "${STAGES[o.stage].label}"`, o.stage === 4 ? 'go' : '');
+    refreshDeliveryViews();
+  };
+
+  window.openOrderDrawer = function(no){
     const o = orders.find(x => x.no === no);
     if (!o) return;
     openOrderNo = no;
-    paintDeliveryDrawer(o);
+    const d = o.delivery;
+    document.getElementById('drawerBody').innerHTML = `
+      <h3>${o.no}</h3>
+      <div class="sku mono">${o.date}</div>
+      <div class="status-line"><span class="tag-badge ${badgeCls(o.stage)}">${STAGES[o.stage].label}</span></div>
+      ${trackingHTML(o)}
+      <div class="drawer-row"><span>Ordered by</span><span>${esc(o.buyer)}</span></div>
+      <div class="drawer-row"><span>Recipient</span><span>${esc(d.name)}</span></div>
+      <div class="drawer-row"><span>Phone</span><span class="mono">${esc(d.phone)}</span></div>
+      <div class="drawer-row"><span>Total</span><span class="mono">${money(o.total)}</span></div>
+      <div class="deliver-box" style="margin-top:14px;"><div class="dl-title">Deliver to</div>${addressHTML(d)}</div>`;
     drawer.classList.add('open'); drawer.setAttribute('aria-hidden','false'); scrim.classList.add('open');
-  }
-  function paintDeliveryDrawer(o){
-    document.getElementById('drawerBody').innerHTML = drawerDeliveryHTML(o);
-    const b = document.getElementById('drawerAdvance');
-    if (b) b.addEventListener('click', () => advanceOrder(o.no));
-  }
-
-  function setStage(o, n){
-    o.stage = n; o.stageStart = Date.now(); o.times[n] = Date.now();
-    o.progress = n === 3 ? 1 : 0;
-  }
-  function refreshDeliveryViews(){
-    if (document.getElementById('view-deliveries').classList.contains('active')) renderDeliveries();
-    if (document.getElementById('view-orders').classList.contains('active')) renderOrders();
-    if (openOrderNo){ const o = orders.find(x => x.no === openOrderNo); if (o) paintDeliveryDrawer(o); }
-    updateDelBadge();
-  }
-  function notifyStage(o){
-    if (!currentUser) return;
-    if (currentUser.role === 'buyer' && o.buyer.toLowerCase() === currentUser.name.toLowerCase())
-      toast(`${o.no} is now: ${STAGES[o.stage].label}`, o.stage === 3 ? 'go' : '');
-  }
-  window.advanceOrder = function(no){
-    const o = orders.find(x => x.no === no);
-    if (!o || o.stage >= 3) return;
-    setStage(o, o.stage + 1);
-    refreshDeliveryViews();
-    toast(`${o.no} moved to ${STAGES[o.stage].label}`, o.stage === 3 ? 'go' : '');
   };
 
-  function tickDeliveries(){
-    if (!currentUser || !orders.length) return;
-    const now = Date.now();
-    let changed = false;
-    orders.forEach(o => {
-      if (o.stage === 3) return;
-      const el = now - o.stageStart;
-      if (o.stage === 0 && el >= CONFIRM_MS){ setStage(o, 1); changed = true; notifyStage(o); }
-      else if (o.stage === 1 && el >= PACK_MS){ setStage(o, 2); changed = true; notifyStage(o); }
-      else if (o.stage === 2){
-        o.progress = Math.min(1, el / DRIVE_MS);
-        if (o.progress >= 1){ setStage(o, 3); changed = true; notifyStage(o); }
-      }
-    });
-    if (changed){ refreshDeliveryViews(); return; }
-    document.querySelectorAll('[data-track]').forEach(el => {
-      const o = orders.find(x => x.no === el.dataset.track);
-      if (o) updateTrack(el, o);
-    });
-    document.querySelectorAll('[data-prog]').forEach(el => {
-      const o = orders.find(x => x.no === el.dataset.prog);
-      if (o) el.textContent = o.stage === 2 ? Math.round(o.progress * 100) + '% of route' : '';
-    });
+  /* ---- buyer: my orders ---- */
+  function renderOrders(){
+    const body = document.getElementById('ordersBody');
+    const list = currentUser ? orders.filter(o => sameUser(o.buyer, currentUser.name)) : [];
+    if (!list.length){
+      body.innerHTML = '<div class="empty-state"><i class="fas fa-receipt"></i>No orders yet. Your purchases and their live delivery status will appear here.</div>';
+      return;
+    }
+    body.innerHTML = list.map(o => {
+      const d = o.delivery;
+      return `
+      <div class="panel" style="margin-bottom:14px;">
+        <div class="stat-line" style="padding-top:0;"><span><b class="mono">${o.no}</b> · ${o.date}</span><span class="tag-badge ${badgeCls(o.stage)}">${STAGES[o.stage].label}</span></div>
+        ${trackingHTML(o)}
+        <div class="deliver-box"><div class="dl-title"><i class="fas fa-map-marker-alt"></i> Delivering to</div><b>${esc(d.name)}</b> · <span class="mono">${esc(d.phone)}</span><br>${addressHTML(d)}</div>
+        <table>
+          <thead><tr><th>Product</th><th class="mono">Qty</th><th class="mono">Price</th><th class="mono">Subtotal</th></tr></thead>
+          <tbody>${o.items.map(i => `<tr><td>${esc(i.name)}</td><td class="mono">${i.qty}</td><td class="mono">${money(i.price)}</td><td class="mono">${money(i.price * i.qty)}</td></tr>`).join('')}</tbody>
+        </table>
+        <div class="stat-line" style="border-bottom:none;"><b>Total</b><b class="mono">${money(o.total)}</b></div>
+      </div>`;
+    }).join('');
   }
 
+  /* ---- admin / employer: deliveries ---- */
+  let deliveryFilter = 'all';
+  function renderDeliveries(){
+    const body = document.getElementById('deliveryBody');
+    const list = orders.filter(o => deliveryFilter === 'all' || (deliveryFilter === 'active' ? o.stage < 4 : o.stage === 4));
+    if (!list.length){
+      body.innerHTML = '<tr><td colspan="7"><div class="empty-state"><i class="fas fa-route"></i>No deliveries to show yet. Orders placed by buyers appear here.</div></td></tr>';
+      return;
+    }
+    body.innerHTML = list.map(o => {
+      const d = o.delivery;
+      return `<tr>
+        <td><b class="mono">${o.no}</b><div class="del-sub mono">${o.date}</div></td>
+        <td><b>${esc(o.buyer)}</b><div class="del-sub">${esc(d.name)} · <span class="mono">${esc(d.phone)}</span></div></td>
+        <td style="min-width:200px;">${addressHTML(d)}</td>
+        <td>${o.items.map(i => `${esc(i.name)} ×${i.qty}`).join(', ')}</td>
+        <td class="mono">${money(o.total)}</td>
+        <td><span class="tag-badge ${badgeCls(o.stage)}">${STAGES[o.stage].label}</span></td>
+        <td><div class="row-actions">
+          <button class="btn btn-outline btn-sm" onclick="openOrderDrawer('${o.no}')"><i class="fas fa-location-arrow"></i> Track</button>
+          ${o.stage < 4 ? `<button class="btn btn-sm" onclick="advanceOrder('${o.no}')">Advance <i class="fas fa-arrow-right"></i></button>` : ''}
+        </div></td>
+      </tr>`;
+    }).join('');
+  }
   document.querySelectorAll('#deliveryChips .chip').forEach(chip => {
     chip.addEventListener('click', function(){
       document.querySelectorAll('#deliveryChips .chip').forEach(c => c.classList.remove('active'));
@@ -1502,7 +1487,7 @@
       { id:5, sku:'SKU-1005', name:'Monitor 27"', category:'Display', stock:9, price:14999 }
     ];
     nextId = 6;
-    cart = []; orders = []; nextOrderNo = 1001; openOrderNo = null; deliveryDraft = blankDraft(); updateDelBadge();
+    cart = []; orders = []; nextOrderNo = 1001;
     updateCartBadge();
     suppliers = [
       { id:1, name:'Nova Components', category:'Electronics', lead:5, status:'active', email:'orders@novacomp.com' },
@@ -1610,56 +1595,92 @@
     const allowed = ROLE_TABS[currentUser.role];
     document.querySelectorAll('.menu li').forEach(li => { li.style.display = allowed.includes(li.dataset.tab) ? '' : 'none'; });
     document.body.classList.toggle('read-only', currentUser.role === 'buyer');
-    document.getElementById('userChip').innerHTML = `<b>${currentUser.name}</b><span class="role-tag">${ROLE_LABELS[currentUser.role]}</span>`;
-    updateCartBadge(); updateDelBadge();
+    document.getElementById('userChip').innerHTML = `<b>${esc(currentUser.name)}</b><span class="role-tag">${ROLE_LABELS[currentUser.role]}</span>`;
+    updateCartBadge();
   }
 
+  function selectRole(role){
+    document.querySelectorAll('.role-card').forEach(c => c.classList.toggle('selected', c.dataset.role === role));
+    selectedRole = role;
+  }
   document.querySelectorAll('.role-card').forEach(card => {
     card.addEventListener('click', () => {
-      document.querySelectorAll('.role-card').forEach(c => c.classList.remove('selected'));
-      card.classList.add('selected');
-      selectedRole = card.dataset.role;
+      selectRole(card.dataset.role);
+      if (signupMode && card.dataset.role !== 'buyer') setAuthMode(false);   // only buyers can self-register
     });
   });
 
-  function attemptLogin(){
-    const name = document.getElementById('loginName').value.trim();
+  function loginError(msg){
     const err = document.getElementById('loginError');
-    if (!selectedRole){ err.querySelector('span').textContent = 'Choose a role to continue.'; err.style.display = 'flex'; return; }
-    if (!name){ err.querySelector('span').textContent = 'Enter your name to continue.'; err.style.display = 'flex'; return; }
+    err.querySelector('span').textContent = msg;
+    err.style.display = 'flex';
+  }
+
+  function setAuthMode(signup){
+    signupMode = signup;
+    if (signup) selectRole('buyer');
+    document.getElementById('confirmField').style.display = signup ? '' : 'none';
+    document.getElementById('loginBtnLabel').textContent = signup ? 'Create account' : 'Sign in';
+    document.getElementById('authSwitchText').textContent = signup ? 'Already have an account?' : 'New buyer?';
+    document.getElementById('authSwitchBtn').textContent = signup ? 'Sign in' : 'Create an account';
+    document.getElementById('loginPass').autocomplete = signup ? 'new-password' : 'current-password';
+    document.querySelector('.login-card h2').textContent = signup ? 'Create a buyer account' : 'Sign in to continue';
+    document.getElementById('loginError').style.display = 'none';
+  }
+  document.getElementById('authSwitchBtn').addEventListener('click', () => setAuthMode(!signupMode));
+
+  document.getElementById('pwToggle').addEventListener('click', function(){
+    const f = document.getElementById('loginPass');
+    const show = f.type === 'password';
+    f.type = show ? 'text' : 'password';
+    document.getElementById('loginPass2').type = show ? 'text' : 'password';
+    this.textContent = show ? 'Hide' : 'Show';
+    this.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+  });
+
+  function resetLoginForm(){
+    ['loginName','loginPass','loginPass2'].forEach(id => { document.getElementById(id).value = ''; });
+    document.getElementById('loginPass').type = 'password';
+    document.getElementById('loginPass2').type = 'password';
+    document.getElementById('pwToggle').textContent = 'Show';
+    document.getElementById('loginError').style.display = 'none';
+    setAuthMode(false);
+  }
+
+  function attemptLogin(){
+    const username = document.getElementById('loginName').value.trim();
     const pass = document.getElementById('loginPass').value;
-    const now = Date.now();
-    if (now < lockUntil){
-      err.querySelector('span').textContent = `Too many attempts. Try again in ${Math.ceil((lockUntil - now)/1000)}s.`;
-      err.style.display = 'flex'; return;
+    if (!selectedRole) return loginError('Choose a role to continue.');
+    if (!username) return loginError('Enter your username.');
+    if (!pass) return loginError('Enter your password.');
+    const key = username.toLowerCase();
+    let account;
+
+    if (signupMode){
+      if (!/^[A-Za-z0-9][A-Za-z0-9._ -]{2,23}$/.test(username)) return loginError('Username must be 3–24 characters: letters, numbers, spaces, . _ -');
+      if (accounts.some(a => a.username === key)) return loginError('That username is already taken.');
+      if (pass.length < 6) return loginError('Password must be at least 6 characters.');
+      if (pass !== document.getElementById('loginPass2').value) return loginError('Passwords do not match.');
+      account = { username:key, name:username, password:pass, role:'buyer' };
+      accounts.push(account);
+    } else {
+      account = accounts.find(a => a.username === key && a.role === selectedRole);
+      if (!account || account.password !== pass) return loginError('Incorrect username or password for this role.');
     }
-    if (!pass){ err.querySelector('span').textContent = 'Enter your password to continue.'; err.style.display = 'flex'; return; }
-    if (pass !== ROLE_PASSWORDS[selectedRole]){
-      failedLogins++;
-      if (failedLogins >= 5){ lockUntil = now + 30000; failedLogins = 0; }
-      document.getElementById('loginPass').value = '';
-      err.querySelector('span').textContent = 'Incorrect password for this role.';
-      err.style.display = 'flex'; return;
-    }
-    failedLogins = 0;
-    document.getElementById('loginPass').value = '';
-    err.style.display = 'none';
-    currentUser = { name, role: selectedRole };
+
+    const created = signupMode;
+    currentUser = { name:account.name, username:account.username, role:account.role };
+    selectedRole = account.role;
+    resetLoginForm();
     document.getElementById('loginScreen').style.display = 'none';
     document.getElementById('appRoot').style.display = 'block';
     applyRole();
     switchTab('dashboard');
-    toast(`Welcome, ${name} — signed in as ${ROLE_LABELS[selectedRole]}`, 'go');
+    toast(created ? `Account created — welcome, ${account.name}` : `Welcome, ${account.name} — signed in as ${ROLE_LABELS[account.role]}`, 'go');
   }
   document.getElementById('loginBtn').addEventListener('click', attemptLogin);
-  document.getElementById('loginName').addEventListener('keydown', e => { if (e.key === 'Enter') attemptLogin(); });
-  document.getElementById('loginPass').addEventListener('keydown', e => { if (e.key === 'Enter') attemptLogin(); });
-  document.getElementById('pwToggle').addEventListener('click', function(){
-    const inp = document.getElementById('loginPass');
-    const show = inp.type === 'password';
-    inp.type = show ? 'text' : 'password';
-    this.innerHTML = `<i class="fas fa-eye${show ? '-slash' : ''}"></i>`;
-    this.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+  ['loginName','loginPass','loginPass2'].forEach(id => {
+    document.getElementById(id).addEventListener('keydown', e => { if (e.key === 'Enter') attemptLogin(); });
   });
 
   document.getElementById('logoutBtn').addEventListener('click', () => {
@@ -1667,12 +1688,11 @@
     currentUser = null; selectedRole = null;
     cart = []; updateCartBadge();
     deliveryDraft = blankDraft();
+    deliveryFilter = 'all';
+    document.querySelectorAll('#deliveryChips .chip').forEach(c => c.classList.toggle('active', c.dataset.filter === 'all'));
     closeDrawer();
     document.querySelectorAll('.role-card').forEach(c => c.classList.remove('selected'));
-    document.getElementById('loginName').value = '';
-    document.getElementById('loginPass').value = '';
-    document.getElementById('loginPass').type = 'password';
-    document.getElementById('loginError').style.display = 'none';
+    resetLoginForm();
     document.body.classList.remove('read-only');
     document.getElementById('appRoot').style.display = 'none';
     document.getElementById('loginScreen').style.display = 'flex';
